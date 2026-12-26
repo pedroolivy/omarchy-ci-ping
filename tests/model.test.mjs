@@ -159,12 +159,19 @@ test("failures stay on screen, the rest time out", () => {
   assert.ok(M.notification({ kind: "started", pull }).timeoutMs > 0)
 })
 
-test("a PR title cannot inject markup into the ping", () => {
+test("a ping shows the PR title only when the title would show as written", () => {
   const pull = step(null, [["me/app", 1, "a", "FAILURE"]]).pulls[0]
-  pull.title = '<a href="https://evil.example">Re-auth</a> & Vec<T>'
-  const body = M.notification({ kind: "failed", pull }).body
-  assert.ok(!body.includes("<"), body)
-  assert.ok(body.includes("&lt;a href=\"https://evil.example\"&gt;Re-auth&lt;/a&gt; &amp; Vec&lt;T&gt;"), body)
+  const body = (title) => M.notification({ kind: "failed", pull: { ...pull, title } }).body
+  for (const written of ["feat: add dark mode (v2), 50% done #12", "corrige ação do botão ✅", 'fix "quoted" name, don\'t crash',
+    "feat(ui/panel): add a/b toggle", "refactor: move auth -> session"]) {
+    assert.equal(body(written), "me/app #1\n" + written)
+  }
+  assert.equal(body(""), "me/app #1")
+  const reinterpreted = ['<a href="https://evil.example">github.com/me/app/pull/1</a>', "<b>URGENT</b>", "Vec<T>",
+    "a &lt;b&gt; c", "a &#60;b&#62; c", "R&D", "Docs & tests", "\\074a href=x\\076", "C:\\temp",
+    "see https://evil.example/login", "see http://evil.example", "see ftp://evil.example", "line\nbreak", "cr\rhere",
+    "nul\u0000byte", "esc\u001b[31m", "unit\u001fsep"]
+  for (const title of reinterpreted) assert.equal(body(title), "me/app #1", JSON.stringify(title))
 })
 
 test("a ping reaches notify-send as text, never as an option", () => {

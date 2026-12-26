@@ -11,6 +11,7 @@ var AVATAR_URL = /^https:\/\/avatars\.githubusercontent\.com\/[A-Za-z0-9\/._~?=&
 var REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 var PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/
 var REPO_NAME = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
+var REINTERPRETED = /[\\<&\x00-\x1f]|:\/\//
 
 var VIEWER_FIELDS = "avatarUrl(size:64) "
   + "open:pullRequests(first:" + MAX_OPEN + ",states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC})"
@@ -135,15 +136,16 @@ function countByState(pulls) {
   return counts
 }
 
-function escapeMarkup(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-}
-
 var PRIVATE_PING_BODY = "A pull request in a private repository\nOpen CI Ping to see which one"
+
+function showsAsWritten(text) {
+  return !REINTERPRETED.test(text)
+}
 
 function notification(event) {
   var pull = event.pull
-  var body = pull.private ? PRIVATE_PING_BODY : escapeMarkup(pull.repo) + " #" + pull.number + "\n" + escapeMarkup(pull.title)
+  var titleLine = pull.title !== "" && showsAsWritten(pull.title) ? "\n" + pull.title : ""
+  var body = pull.private ? PRIVATE_PING_BODY : pull.repo + " #" + pull.number + titleLine
   if (event.kind === "started") return { urgency: "low", timeoutMs: 6000, title: "⏳ CI running", body: body }
   if (event.kind === "passed") return { urgency: "normal", timeoutMs: 8000, title: "✅ CI passed", body: body }
   return { urgency: "critical", timeoutMs: 0, title: "❌ CI failed", body: body }
@@ -361,5 +363,5 @@ function isPullUrl(url) {
 function redirectPage(url) {
   var target = isPullUrl(url) ? url : PULLS_URL
   return "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">"
-    + "<meta http-equiv=\"refresh\" content=\"0;url=" + escapeMarkup(target) + "\"><title>CI Ping</title>\n"
+    + "<meta http-equiv=\"refresh\" content=\"0;url=" + target + "\"><title>CI Ping</title>\n"
 }
