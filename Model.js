@@ -11,6 +11,7 @@ var AVATAR_URL = /^https:\/\/avatars\.githubusercontent\.com\/[A-Za-z0-9\/._~?=&
 var REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 var PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/
 var REPO_NAME = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
+var NODE_ID = /^[A-Za-z0-9_+\/=-]{1,128}$/
 var REINTERPRETED = /[\\<&\x00-\x1f]|:\/\//
 
 var VIEWER_FIELDS = "avatarUrl(size:64) "
@@ -18,7 +19,7 @@ var VIEWER_FIELDS = "avatarUrl(size:64) "
   + "{nodes{number title url isDraft baseRefName repository{nameWithOwner isPrivate}"
   + " commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}}"
   + " merged:pullRequests(first:" + MAX_MERGED + ",states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC})"
-  + "{nodes{number title url mergedAt baseRefName repository{nameWithOwner}}}"
+  + "{nodes{id number title url mergedAt baseRefName repository{nameWithOwner}}}"
 
 function repoParts(projectUrl) {
   var match = String(projectUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/)
@@ -244,11 +245,11 @@ function parseMerged(text, nowMs) {
   for (var i = 0; i < Math.min(nodes.length, MAX_MERGED); i++) {
     var node = nodes[i]
     var identity = pullIdentity(node)
-    if (!identity) continue
+    if (!identity || typeof node.id !== "string" || !NODE_ID.test(node.id)) continue
     var mergedMs = Date.parse(shortText(node.mergedAt))
     if (!isFinite(mergedMs) || nowMs - mergedMs > MERGED_WINDOW_MS) continue
     merged.push({
-      key: identity.repo + "#" + identity.number,
+      id: node.id,
       repo: identity.repo,
       number: identity.number,
       title: shortText(node.title),
@@ -275,14 +276,14 @@ function dismissedList(value) {
   var entries = []
   for (var i = 0; i < items.length; i++) {
     var item = items[i]
-    if (typeof item === "string" && item !== "") entries.push({ key: item, mergedMs: null })
-    else if (item && typeof item.key === "string" && item.key !== "" && isFinite(item.mergedMs)) entries.push({ key: item.key, mergedMs: Number(item.mergedMs) })
+    var saved = item && typeof item.id === "string" && NODE_ID.test(item.id) && typeof item.mergedMs === "number" && isFinite(item.mergedMs)
+    if (saved) entries.push({ id: item.id, mergedMs: item.mergedMs })
   }
   return entries
 }
 
-function isDismissed(dismissed, key) {
-  for (var i = 0; i < dismissed.length; i++) if (dismissed[i].key === key) return true
+function isDismissed(dismissed, id) {
+  for (var i = 0; i < dismissed.length; i++) if (dismissed[i].id === id) return true
   return false
 }
 
@@ -292,20 +293,20 @@ function withinWindow(merged, nowMs) {
 
 function visibleMerged(merged, dismissedValue, nowMs) {
   var dismissed = dismissedList(dismissedValue)
-  return withinWindow(merged, nowMs).filter(function(pull) { return !isDismissed(dismissed, pull.key) })
+  return withinWindow(merged, nowMs).filter(function(pull) { return !isDismissed(dismissed, pull.id) })
 }
 
-function keepDismissed(dismissedValue, merged, pullsToDismiss, nowMs) {
-  var mergedKeys = merged.map(function(pull) { return pull.key })
-  var kept = dismissedList(dismissedValue).filter(function(entry) {
-    if (entry.mergedMs === null) return mergedKeys.indexOf(entry.key) !== -1
-    return nowMs - entry.mergedMs <= MERGED_WINDOW_MS
-  })
+function keepDismissed(dismissedValue, pullsToDismiss, nowMs) {
+  var kept = withinWindow(dismissedList(dismissedValue), nowMs)
   for (var i = 0; i < pullsToDismiss.length; i++) {
     var pull = pullsToDismiss[i]
-    if (!isDismissed(kept, pull.key)) kept.push({ key: pull.key, mergedMs: pull.mergedMs })
+    if (!isDismissed(kept, pull.id)) kept.push({ id: pull.id, mergedMs: pull.mergedMs })
   }
   return kept
+}
+
+function hasStaleDismissed(dismissedValue, nowMs) {
+  return listOf(dismissedValue).length !== keepDismissed(dismissedValue, [], nowMs).length
 }
 
 function timeAgo(thenMs, nowMs) {

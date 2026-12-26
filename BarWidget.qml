@@ -25,7 +25,10 @@ Panel {
   }
   onBarChanged: lookupService()
   onServiceChanged: pushSettings()
-  onSettingsChanged: pushSettings()
+  onSettingsChanged: {
+    pushSettings()
+    Qt.callLater(dropStaleDismissed)
+  }
 
   function pushSettings() {
     if (service) service.settings = root.settings || ({})
@@ -40,13 +43,18 @@ Panel {
   readonly property var pulls: service ? service.pulls : []
   readonly property var merged: service ? service.merged : []
   readonly property var dismissedMerged: root.setting("dismissedMerged", [])
-  readonly property double nowMs: service ? service.nowMs : 0
+  readonly property double nowMs: service ? service.nowMs : Date.now()
   readonly property var rows: Model.panelRows(pulls, merged, dismissedMerged, nowMs)
 
   function saveDismissed(pullsToDismiss) {
-    var kept = Model.keepDismissed(root.dismissedMerged, root.merged, pullsToDismiss, root.nowMs)
+    var kept = Model.keepDismissed(root.setting("dismissedMerged", []), pullsToDismiss, root.nowMs)
     root.settings = Object.assign({}, root.settings, { dismissedMerged: kept })
     if (root.bar && root.bar.shell) root.bar.shell.updateEntryInline(root.moduleName, root.settings)
+  }
+
+  function dropStaleDismissed() {
+    if (!root.bar || !root.bar.shell) return
+    if (Model.hasStaleDismissed(root.setting("dismissedMerged", []), root.nowMs)) root.saveDismissed([])
   }
 
   function dismissMerged(pull) {

@@ -312,7 +312,7 @@ test("pings off sends nothing; started pings can be turned off alone", () => {
 
 function mergedAnswer(rows) {
   return JSON.stringify({ data: { viewer: { open: { nodes: [] }, merged: { nodes: rows.map(([repo, number, hoursAgo, base]) => ({
-    number, title: "Merged " + number, url: `https://github.com/${repo}/pull/${number}`,
+    id: "PR_" + number, number, title: "Merged " + number, url: `https://github.com/${repo}/pull/${number}`,
     mergedAt: new Date(NOW - hoursAgo * HOUR).toISOString(), baseRefName: base, repository: { nameWithOwner: repo }
   })) } } } })
 }
@@ -331,23 +331,56 @@ test("a bad merged answer never breaks the open list", () => {
   assert.equal(M.parseMerged(text, NOW)[0].url, "")
 })
 
+const numbers = (pulls) => [...pulls].map((p) => p.number)
+
 test("a dismissed merged PR leaves the panel and stays hidden until its day is over", () => {
   const merged = M.parseMerged(mergedAnswer([["o/r", 1, 1, "main"], ["o/r", 2, 2, "main"]]), NOW)
-  let dismissed = M.keepDismissed([], merged, [merged[0]], NOW)
-  assert.deepEqual([...M.visibleMerged(merged, dismissed, NOW)].map((p) => p.key), ["o/r#2"])
-  const onlyTwo = merged.filter((p) => p.key === "o/r#2")
-  dismissed = M.keepDismissed(dismissed, onlyTwo, [onlyTwo[0]], NOW)
-  assert.deepEqual([...dismissed].map((d) => d.key), ["o/r#1", "o/r#2"])
-  assert.deepEqual([...M.visibleMerged(merged, dismissed, NOW)], [])
-  assert.deepEqual([...M.keepDismissed(dismissed, [], [], NOW + 24 * HOUR)].map((d) => d.key), [])
+  let dismissed = M.keepDismissed([], [merged[0]], NOW)
+  assert.deepEqual(numbers(M.visibleMerged(merged, dismissed, NOW)), [2])
+  dismissed = M.keepDismissed(dismissed, [merged[1], merged[1]], NOW)
+  assert.equal(dismissed.length, 2)
+  assert.deepEqual(numbers(M.visibleMerged(merged, dismissed, NOW)), [])
+  assert.deepEqual([...M.keepDismissed(dismissed, [], NOW + 24 * HOUR)], [])
 })
 
-test("dismissed keys saved as one string or with junk still work", () => {
+test("what is saved for a hidden pull request is its id and merge time, never its repository or number", () => {
+  const answer = mergedAnswer([["private/secret-app", 4821, 1, "main"]]).replace("PR_4821", "PR_kwDOLx9aBc5zQ1Xy")
+  const [merged] = M.parseMerged(answer, NOW)
+  const saved = JSON.parse(JSON.stringify(M.keepDismissed([], [merged], NOW)))
+  assert.deepEqual(saved, [{ id: "PR_kwDOLx9aBc5zQ1Xy", mergedMs: merged.mergedMs }])
+})
+
+test("a merged pull request is read only with a well-formed id, which the query asks for", () => {
+  const mergedAt = new Date(NOW - HOUR).toISOString()
+  for (const id of ["PR_kwDOLx9aBc5zQ1-_", "MDExOlB1bGxSZXF1ZXN0MTIzNDU2Nzg5MA=="]) {
+    assert.deepEqual([...M.parseMerged(rawAnswer([], [rawNode({ id, mergedAt })]), NOW)].map((p) => p.id), [id])
+  }
+  for (const id of ["o/r#1", "not an id", "", "x".repeat(129), 7, null, undefined, { toString: 1 }]) {
+    assert.deepEqual([...M.parseMerged(rawAnswer([], [rawNode({ id, mergedAt })]), NOW)], [], JSON.stringify(id))
+  }
+  assert.match(M.buildQuery(""), /merged:pullRequests\([^)]*\)\{nodes\{id /)
+})
+
+test("entries saved by older versions, which named the repository, are dropped", () => {
   const merged = M.parseMerged(mergedAnswer([["o/r", 1, 1, "main"], ["o/r", 2, 2, "main"]]), NOW)
-  assert.deepEqual([...M.visibleMerged(merged, "o/r#1", NOW)].map((p) => p.key), ["o/r#2"])
-  assert.deepEqual([...M.visibleMerged(merged, ["o/r#2", 7, null, "", { key: "o/r#1" }], NOW)].map((p) => p.key), ["o/r#1"])
-  assert.deepEqual([...M.visibleMerged(merged, "", NOW)].map((p) => p.key), ["o/r#1", "o/r#2"])
-  assert.deepEqual([...M.keepDismissed(["o/r#1", "gone/repo#9"], merged, [], NOW)].map((d) => d.key), ["o/r#1"])
+  const old = ["o/r#1", { key: "o/r#2", mergedMs: merged[1].mergedMs }, 7, null, "", { id: "o/r#2", mergedMs: NOW }, { id: "PR_2" },
+    { id: "PR_2", mergedMs: null }, { id: "PR_2", mergedMs: String(NOW) }]
+  assert.deepEqual(numbers(M.visibleMerged(merged, old, NOW)), [1, 2])
+  assert.deepEqual([...M.keepDismissed(old, [], NOW)], [])
+  assert.deepEqual([...M.keepDismissed("o/r#1", [], NOW)], [])
+  assert.deepEqual(numbers(M.visibleMerged(merged, "", NOW)), [1, 2])
+})
+
+test("the saved list needs cleaning when it holds an old or expired entry, and cleaning settles it", () => {
+  const fresh = { id: "PR_1", mergedMs: NOW - HOUR }
+  const expired = { id: "PR_2", mergedMs: NOW - 25 * HOUR }
+  for (const clean of [[], "", undefined, null, [fresh], { 0: fresh, length: 1 }]) {
+    assert.equal(M.hasStaleDismissed(clean, NOW), false, JSON.stringify(clean))
+  }
+  for (const stale of ["o/r#1", ["o/r#1"], [fresh, expired], [{ key: "o/r#1", mergedMs: NOW }], { 0: expired, length: 1 }, [fresh, 7]]) {
+    assert.equal(M.hasStaleDismissed(stale, NOW), true, JSON.stringify(stale))
+    assert.equal(M.hasStaleDismissed(M.keepDismissed(stale, [], NOW), NOW), false, JSON.stringify(stale))
+  }
 })
 
 test("a merged PR leaves the panel after 24 hours even when GitHub stops answering", () => {
@@ -359,17 +392,17 @@ test("a merged PR leaves the panel after 24 hours even when GitHub stops answeri
 
 test("hidden merged PRs stay hidden when settings come back as a list-like object", () => {
   const merged = M.parseMerged(mergedAnswer([["o/r", 1, 1, "main"], ["o/r", 2, 2, "main"]]), NOW)
-  const listLike = { 0: { key: "o/r#1", mergedMs: merged[0].mergedMs }, length: 1 }
-  assert.deepEqual([...M.visibleMerged(merged, listLike, NOW)].map((p) => p.key), ["o/r#2"])
-  assert.deepEqual([...M.keepDismissed(listLike, merged, [], NOW)].map((d) => d.key), ["o/r#1"])
+  const listLike = { 0: { id: merged[0].id, mergedMs: merged[0].mergedMs }, length: 1 }
+  assert.deepEqual(numbers(M.visibleMerged(merged, listLike, NOW)), [2])
+  assert.deepEqual([...M.keepDismissed(listLike, [], NOW)].map((d) => d.id), [merged[0].id])
 })
 
 test("panel rows: open first, then a header and the merged ones still shown", () => {
   const open = step(null, [["o/r", 5, "a", "SUCCESS"], ["o/r", 6, "b", "FAILURE"]]).pulls
   const merged = M.parseMerged(mergedAnswer([["o/r", 1, 1, "main"], ["o/r", 2, 2, "main"]]), NOW)
-  assert.deepEqual([...M.panelRows(open, merged, ["o/r#2"], NOW)].map((r) => r.kind + (r.pull ? r.pull.number : "")),
+  assert.deepEqual([...M.panelRows(open, merged, M.keepDismissed([], [merged[1]], NOW), NOW)].map((r) => r.kind + (r.pull ? r.pull.number : "")),
     ["open6", "open5", "header", "merged1"])
-  assert.deepEqual([...M.panelRows(open, merged, ["o/r#1", "o/r#2"], NOW)].map((r) => r.kind), ["open", "open"])
+  assert.deepEqual([...M.panelRows(open, merged, M.keepDismissed([], merged, NOW), NOW)].map((r) => r.kind), ["open", "open"])
 })
 
 test("time ago reads in minutes, then hours", () => {
