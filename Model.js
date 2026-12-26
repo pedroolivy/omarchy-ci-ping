@@ -189,6 +189,14 @@ function pingsToSend(events, notifyEnabled, notifyStarted) {
   }))
 }
 
+function barLabel(openCount, counts, vertical) {
+  var parts = ["\uf407"]
+  if (openCount > 0) parts.push(String(openCount))
+  if (counts.failed > 0) parts.push("\uf057")
+  else if (counts.running > 0) parts.push("\udb81\udd1f")
+  return parts.join(vertical ? "\n" : " ")
+}
+
 var PANEL_ORDER = { failed: 0, running: 1, passed: 2, none: 3 }
 function sortForPanel(pulls) {
   return pulls.map(function(pull, index) { return { pull: pull, index: index } })

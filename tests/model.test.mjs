@@ -569,6 +569,18 @@ test("the largest answer GitHub can give fits the limit", () => {
   assert.ok(Buffer.byteLength(largest) * 2 < M.MAX_ANSWER_BYTES, String(Buffer.byteLength(largest)))
 })
 
+test("the bar label runs along the bar: one line, or stacked on a vertical bar", () => {
+  const label = (open, counts, vertical) => M.barLabel(open, { running: 0, failed: 0, ...counts }, vertical)
+  const [icon] = label(0, {}, false)
+  assert.equal(label(0, {}, true), icon)
+  assert.equal(label(3, {}, false), icon + " 3")
+  assert.equal(label(3, {}, true), icon + "\n3")
+  assert.match(label(3, { running: 1 }, false), /^\S 3 \S+$/u)
+  assert.match(label(3, { running: 1 }, true), /^\S\n3\n\S+$/u)
+  assert.notEqual(label(3, { running: 1, failed: 1 }, false), label(3, { running: 1 }, false))
+  assert.equal(label(3, { running: 1, failed: 1 }, false), label(3, { failed: 1 }, false))
+})
+
 test("poll interval is clamped to 30..900 seconds", () => {
   assert.equal(M.clampPollSeconds(5), 30)
   assert.equal(M.clampPollSeconds(60), 60)

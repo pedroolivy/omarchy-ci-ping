@@ -71,13 +71,8 @@ Panel {
   readonly property bool working: !!service && (service.status === "ok" || pulls.length > 0)
   readonly property string problem: service && service.status !== "ok" && service.status !== "loading" ? service.errorText : ""
 
-  readonly property string label: {
-    var text = ""
-    if (pulls.length > 0) text += " " + pulls.length
-    if (failing) text += " "
-    else if (counts.running > 0) text += " 󰔟"
-    return text
-  }
+  readonly property bool vertical: root.bar ? root.bar.vertical === true : false
+  readonly property string label: Model.barLabel(pulls.length, counts, vertical)
 
   readonly property string projectUrl: service ? service.projectUrl : ""
   property string starPhase: "idle"
