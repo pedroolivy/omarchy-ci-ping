@@ -255,7 +255,7 @@ test("an answer is read up to what was asked for: 100 open, 50 merged, one row p
 
 test("only a plain GitHub PR address can reach xdg-open", () => {
   const bad = ["file:///etc/passwd", "--help", "javascript:alert(1)", "https://evil.example/o/r/pull/1",
-    "https://github.com/o/r/pull/1 --x", "https://github.com/o/r/pull/1/../../x", ""]
+    "https://github.com/o/r/pull/1 --x", "https://github.com/o/r/pull/1/../../x", "file:///etc/passwd#https://github.com/o/r/pull/1", ""]
   for (const url of bad) {
     const text = answer([["o/r", 1, "a", "FAILURE"]]).replace("https://github.com/o/r/pull/1", url.replace(/"/g, '\\"'))
     const pulls = M.parsePulls(text)
@@ -263,6 +263,18 @@ test("only a plain GitHub PR address can reach xdg-open", () => {
     assert.equal(M.openUrl(pulls[0]), "https://github.com/pulls", url)
   }
   assert.equal(M.parsePulls(answer([["o/r", 1, "a", "FAILURE"]]))[0].url, "https://github.com/o/r/pull/1")
+})
+
+test("only this project's page or the pull request list is opened as a process argument", () => {
+  const project = "https://github.com/pedroolivy/omarchy-ci-ping"
+  assert.equal(M.argumentUrl(project, project), project)
+  assert.equal(M.argumentUrl("https://github.com/pulls", project), "https://github.com/pulls")
+  for (const other of ["https://github.com/private/secret-app", "https://github.com/private/secret-app/pull/9", "file:///etc/passwd",
+    "--help", "javascript:alert(1)", project + "/", "file:///etc/passwd#" + project, "", null, undefined, 5, { toString: 1 }]) {
+    assert.equal(M.argumentUrl(other, project), "https://github.com/pulls", JSON.stringify(other))
+  }
+  assert.equal(M.argumentUrl(project, ""), "https://github.com/pulls")
+  assert.equal(M.argumentUrl("", ""), "https://github.com/pulls")
 })
 
 test("many changes in one poll become a single summary ping", () => {

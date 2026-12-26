@@ -36,7 +36,7 @@ Panel {
 
   function openLink(url) {
     if (root.service) root.service.openLink(url)
-    else Util.execArgv(["xdg-open", Model.isPullUrl(url) ? Model.PULLS_URL : url])
+    else Util.execArgv(["xdg-open", Model.PULLS_URL])
     root.close()
   }
 
@@ -93,7 +93,6 @@ Panel {
 
   function openProjectPage() {
     if (root.service) root.service.openLink(root.projectUrl)
-    else Util.execArgv(["xdg-open", root.projectUrl])
   }
 
   readonly property string avatarUrl: service && service.viewer ? service.viewer.avatarUrl : ""

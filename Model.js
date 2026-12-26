@@ -361,6 +361,10 @@ function isPullUrl(url) {
   return typeof url === "string" && PR_URL.test(url)
 }
 
+function argumentUrl(url, projectUrl) {
+  return url !== "" && url === projectUrl ? url : PULLS_URL
+}
+
 function redirectPage(url) {
   var target = isPullUrl(url) ? url : PULLS_URL
   return "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">"

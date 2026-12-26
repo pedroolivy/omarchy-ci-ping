@@ -54,13 +54,11 @@ Item {
   }
 
   function openLink(url) {
-    if (!Model.isPullUrl(url)) {
-      Util.execArgv(["xdg-open", url])
-    } else if (root.linkFilePath === "") {
-      Util.execArgv(["xdg-open", Model.PULLS_URL])
-    } else {
+    if (Model.isPullUrl(url) && root.linkFilePath !== "") {
       linkFile.setText(Model.redirectPage(url))
       Util.execArgv(["xdg-open", root.linkFilePath])
+    } else {
+      Util.execArgv(["xdg-open", Model.argumentUrl(url, root.projectUrl)])
     }
   }
 
