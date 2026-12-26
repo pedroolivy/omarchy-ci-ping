@@ -12,13 +12,15 @@ starts, passes or fails on any of your open pull requests.
 
 ![The CI Ping panel next to its three pings: CI running, passed and failed](preview.png)
 
-- **Finds your PRs by itself.** Every open PR you authored, in every repo and
-  organization your GitHub account can see. No repo list to keep.
+- **Finds your PRs by itself.** The open PRs you authored, up to the 100 most
+  recently updated, in every repo and organization your GitHub account can
+  see. No repo list to keep.
 - **Three pings.** ⏳ CI running, ✅ CI passed, ❌ CI failed. A failure stays on
   screen until you close it; the others go away on their own.
 - **Private stays private.** A ping for a private repository never names the
   repository or the pull request; the panel shows which one. Pull request
-  links open through a private file, never as a command-line argument.
+  links open through a private file, never as a command-line argument. Your
+  settings file never holds a repository name.
 - **Never repeats.** Each result pings once, even with several monitors, and a
   shell restart does not replay old results.
 - **In the bar.** How many PRs you have open, with an hourglass while CI runs
@@ -90,8 +92,12 @@ One GraphQL request through `gh api graphql` per poll returns your open PRs
 with the combined check state of each PR's newest commit, the ones merged in
 the last 24 hours, your avatar, and whether you starred the project. The
 plugin compares it with the previous answer and pings only on a change. A PR
-without CI never pings. When GitHub does not answer, the plugin waits longer
-between tries, up to 15 minutes, and goes back to normal on the next answer.
+without CI never pings. A ping for a public repository names the repository
+and the pull request number. It adds the title unless the title has `<`, `&`,
+a backslash or `://`; such a title shows in the panel only. More than three
+results in one poll come as a single ping with the counts. When GitHub does
+not answer, the plugin waits longer between tries, up to 15 minutes, and goes
+back to normal on the next answer.
 
 What leaves your machine:
 
