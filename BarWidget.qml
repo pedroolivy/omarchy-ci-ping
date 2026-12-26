@@ -489,6 +489,7 @@ Panel {
             Text {
               width: parent.width
               elide: Text.ElideRight
+              maximumLineCount: 1
               textFormat: Text.PlainText
               text: entry.pull ? entry.pull.title : ""
               color: entry.isMerged ? Util.alpha(Color.popups.text, 0.75) : Color.popups.text
@@ -499,6 +500,7 @@ Panel {
             Text {
               width: parent.width
               elide: Text.ElideRight
+              maximumLineCount: 1
               textFormat: Text.PlainText
               text: !entry.pull ? "" : (entry.isMerged ? Model.mergedSubtitle(entry.pull, root.nowMs) : Model.pullSubtitle(entry.pull))
               color: Color.muted
