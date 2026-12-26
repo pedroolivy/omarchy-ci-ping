@@ -103,9 +103,7 @@ Item {
 
   Process {
     id: poll
-    command: ["sh", "-c",
-              'command -v gh >/dev/null 2>&1 || exit ' + root.ghMissingExitCode + '; exec timeout ' + root.ghTimeoutSeconds + ' gh "$@"',
-              "sh", "api", "graphql", "-f", "query=" + Model.buildQuery(root.projectUrl)]
+    command: Model.pollCommand(root.projectUrl, root.ghTimeoutSeconds, root.ghMissingExitCode)
     stdout: StdioCollector { id: pollOut; waitForEnd: true }
     stderr: StdioCollector { id: pollErr; waitForEnd: true }
     onExited: function(exitCode) {

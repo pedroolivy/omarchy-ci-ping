@@ -7,6 +7,8 @@ var MAX_PINGS_PER_POLL = 3
 var MAX_OPEN = 100
 var MAX_MERGED = 50
 var MAX_TEXT = 256
+var MAX_ANSWER_BYTES = 1024 * 1024
+var MAX_ERROR_BYTES = 4096
 var AVATAR_URL = /^https:\/\/avatars\.githubusercontent\.com\/[A-Za-z0-9\/._~?=&%-]+$/
 var REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 var PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/
@@ -32,6 +34,12 @@ function buildQuery(projectUrl) {
   return "query{viewer{" + VIEWER_FIELDS + "}" + project + "}"
 }
 
+function pollCommand(projectUrl, timeoutSeconds, missingExitCode) {
+  var script = "command -v gh >/dev/null 2>&1 || exit " + missingExitCode + "; "
+    + "{ timeout " + timeoutSeconds + ' gh "$@" 2>&1 >&3 3>&- | head -c ' + MAX_ERROR_BYTES + " >&2; } 3>&1"
+    + " | head -c " + MAX_ANSWER_BYTES
+  return ["bash", "-o", "pipefail", "-c", script, "bash", "api", "graphql", "-f", "query=" + buildQuery(projectUrl)]
+}
 
 function nextPollSeconds(pollSeconds, failedPolls) {
   var failures = Math.max(0, Math.min(10, Math.floor(Number(failedPolls) || 0)))

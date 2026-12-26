@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
-import { dirname, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import vm from "node:vm"
 import assert from "node:assert/strict"
 
@@ -514,6 +516,57 @@ test("a pull request link opens through a redirect page, never as a process argu
   assert.ok(page.includes('content="0;url=https://github.com/private/secret-app/pull/9"'), page)
   assert.ok(page.includes('name="referrer" content="no-referrer"'))
   assert.ok(M.redirectPage('https://evil.example/"><script>').includes("url=https://github.com/pulls"))
+})
+
+function pollWith(fakeGh, timeoutSeconds = 10) {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ping-"))
+  try {
+    let path = dir
+    if (fakeGh === null) {
+      symlinkSync(spawnSync("bash", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim(), join(dir, "bash"))
+    } else {
+      writeFileSync(join(dir, "gh"), "#!/bin/bash\n" + fakeGh + "\n")
+      chmodSync(join(dir, "gh"), 0o755)
+      path += delimiter + process.env.PATH
+    }
+    const [program, ...args] = M.pollCommand("https://github.com/a/b", timeoutSeconds, 127)
+    return spawnSync(program, args, { env: { PATH: path }, maxBuffer: 64 * 1024 * 1024, timeout: 20000 })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test("the poll hands gh one GraphQL query and returns its answer", () => {
+  const result = pollWith("printf '%s|' \"$@\"")
+  assert.equal(result.status, 0)
+  assert.equal(result.stdout.toString(), "api|graphql|-f|query=" + M.buildQuery("https://github.com/a/b") + "|")
+  assert.equal(result.stderr.toString(), "")
+})
+
+test("the poll keeps gh's exit code, partial answer and error text", () => {
+  const failed = pollWith("echo partial; echo 'gh: no access' >&2; exit 4")
+  assert.deepEqual([failed.status, failed.stdout.toString(), failed.stderr.toString()], [4, "partial\n", "gh: no access\n"])
+  assert.equal(pollWith("exec sleep 5", 1).status, 124)
+  assert.equal(pollWith(null).status, 127)
+})
+
+test("the poll stops reading an answer or an error that is too large", () => {
+  const answered = pollWith("exec head -c 5000000 /dev/zero")
+  assert.notEqual(answered.status, 0)
+  assert.equal(answered.stdout.length, M.MAX_ANSWER_BYTES)
+  const complained = pollWith("head -c 5000000 /dev/zero >&2")
+  assert.equal(complained.stderr.length, M.MAX_ERROR_BYTES)
+})
+
+test("the largest answer GitHub can give fits the limit", () => {
+  const text = "\u{1f600}".repeat(256)
+  const repository = { nameWithOwner: "o".repeat(39) + "/" + "r".repeat(100), isPrivate: false }
+  const url = "https://github.com/" + repository.nameWithOwner + "/pull/1234567890"
+  const pull = { id: "i".repeat(128), number: 1234567890, title: text, url, isDraft: false, baseRefName: "b".repeat(255), repository }
+  const open = { ...pull, commits: { nodes: [{ commit: { oid: "a".repeat(40), statusCheckRollup: { state: "EXPECTED" } } }] } }
+  const merged = { ...pull, mergedAt: "2026-10-07T19:00:00Z" }
+  const largest = JSON.stringify({ data: { viewer: { open: { nodes: Array(100).fill(open) }, merged: { nodes: Array(50).fill(merged) } } } })
+  assert.ok(Buffer.byteLength(largest) * 2 < M.MAX_ANSWER_BYTES, String(Buffer.byteLength(largest)))
 })
 
 test("poll interval is clamped to 30..900 seconds", () => {
