@@ -167,6 +167,15 @@ test("a PR title cannot inject markup into the ping", () => {
   assert.ok(body.includes("&lt;a href=\"https://evil.example\"&gt;Re-auth&lt;/a&gt; &amp; Vec&lt;T&gt;"), body)
 })
 
+test("a ping reaches notify-send as text, never as an option", () => {
+  const pull = step(null, [["-/repo", 7, "a", "FAILURE"]]).pulls[0]
+  const ping = M.notification({ kind: "failed", pull })
+  assert.ok(ping.body.startsWith("-"), ping.body)
+  const command = [...M.pingCommand(ping)]
+  assert.deepEqual(command.slice(-3), ["--", ping.title, ping.body])
+  assert.deepEqual(command.slice(0, -3), ["notify-send", "-a", "CI Ping", "-u", "critical", "-t", "0"])
+})
+
 function rawAnswer(nodes, merged) {
   return JSON.stringify({ data: { viewer: { open: { nodes }, merged: { nodes: merged || [] } } } })
 }

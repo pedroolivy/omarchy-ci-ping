@@ -167,6 +167,10 @@ function notifications(events) {
   }]
 }
 
+function pingCommand(ping) {
+  return ["notify-send", "-a", "CI Ping", "-u", ping.urgency, "-t", String(ping.timeoutMs), "--", ping.title, ping.body]
+}
+
 function pingsToSend(events, notifyEnabled, notifyStarted) {
   if (!notifyEnabled) return []
   return notifications(events.filter(function(event) {

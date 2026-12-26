@@ -65,7 +65,7 @@ Item {
   }
 
   function sendPing(ping) {
-    Util.execArgv(["notify-send", "-a", "CI Ping", "-u", ping.urgency, "-t", String(ping.timeoutMs), ping.title, ping.body])
+    Util.execArgv(Model.pingCommand(ping))
   }
 
   function acceptAnswer(answerText, partialErrorText) {
