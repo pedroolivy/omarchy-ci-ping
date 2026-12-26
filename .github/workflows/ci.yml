@@ -38,3 +38,9 @@ jobs:
           for entry in $(jq -r '.entryPoints[]' manifest.json); do
             test -f "$entry" || { echo "::error::missing entry point $entry"; exit 1; }
           done
+      - name: Color is written as Commons.Color
+        run: |
+          if grep -nE '(^|[^.[:alnum:]_])Color\b' *.qml; then
+            echo "::error::bare Color: Qt 6.12 has its own Color type, write Commons.Color"
+            exit 1
+          fi
