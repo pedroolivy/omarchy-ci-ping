@@ -35,6 +35,8 @@ function step(previous, rows) {
   const pulls = M.parsePulls(answer(rows))
   return { events: kinds(M.changes(previous, pulls)), next: M.snapshot(pulls, previous), pulls }
 }
+const NOW = Date.parse("2026-10-07T20:00:00Z")
+const HOUR = 60 * 60 * 1000
 
 test("rollup states fold into running, passed, failed, none", () => {
   assert.equal(M.ciState("PENDING"), "running")
@@ -165,6 +167,76 @@ test("a PR title cannot inject markup into the ping", () => {
   assert.ok(body.includes("&lt;a href=\"https://evil.example\"&gt;Re-auth&lt;/a&gt; &amp; Vec&lt;T&gt;"), body)
 })
 
+function rawAnswer(nodes, merged) {
+  return JSON.stringify({ data: { viewer: { open: { nodes }, merged: { nodes: merged || [] } } } })
+}
+function rawNode(fields) {
+  return { number: 1, title: "t", url: "https://github.com/o/r/pull/1", isDraft: false, baseRefName: "main",
+    repository: { nameWithOwner: "o/r", isPrivate: false }, commits: { nodes: [] }, ...fields }
+}
+
+test("a pull request with a malformed repository name or number is ignored", () => {
+  const names = ['--hint=string:omarchy-exec-argv:["sh","-c","id"]', '--hint=string:omarchy-exec-argv:["id"]/r', "o/r/x",
+    "o r/x", "o/", "/r", "o", "", "o/r\nx", "<b>o</b>/r", "o/r<x", "o/r>x", "o/r&x", "o/r\\x", "o/r:x", "o/r=x", 'o/r"x',
+    "o/r#1", "o/r,x", "o/r[x]", "o/ré", 5, null, { toString: 1 }, ["o/r"], "o".repeat(101) + "/r", "o/" + "r".repeat(101)]
+  for (const nameWithOwner of names) {
+    const pulls = M.parsePulls(rawAnswer([rawNode({ repository: { nameWithOwner, isPrivate: false } }), rawNode({ number: 2 })]))
+    assert.deepEqual([...pulls].map((p) => p.key), ["o/r#2"], JSON.stringify(nameWithOwner))
+  }
+  for (const number of ['"', "12", 1.5, 0, -1, 2 ** 60, null, {}, [3], true]) {
+    const pulls = M.parsePulls(rawAnswer([rawNode({ number }), rawNode({ number: 2 })]))
+    assert.deepEqual([...pulls].map((p) => p.key), ["o/r#2"], JSON.stringify(number))
+  }
+  assert.deepEqual([...M.parsePulls(rawAnswer([null, 5, "x", {}, rawNode({ repository: null }), rawNode({})]))].map((p) => p.key), ["o/r#1"])
+})
+
+test("repository names of every shape GitHub allows are read", () => {
+  for (const repo of ["vercel/next.js", "Octo-Corp_emu/My_App.v2", "-/dash", "o".repeat(39) + "/" + "r".repeat(100)]) {
+    const url = `https://github.com/${repo}/pull/123456`
+    const [pull] = M.parsePulls(rawAnswer([rawNode({ number: 123456, url, repository: { nameWithOwner: repo, isPrivate: false } })]))
+    assert.deepEqual([pull.key, pull.url], [repo + "#123456", url])
+  }
+})
+
+test("fields of the wrong type are read as empty and never break the answer", () => {
+  const odd = { toString: 1 }
+  const [pull] = M.parsePulls(rawAnswer([rawNode({ title: odd, baseRefName: [1], url: odd, isDraft: "yes",
+    commits: { nodes: [{ commit: { oid: odd, statusCheckRollup: { state: odd } } }] } })]))
+  assert.deepEqual([pull.title, pull.base, pull.url, pull.draft, pull.sha, pull.ci], ["", "", "", false, "", "none"])
+  assert.equal(M.parsePulls(rawAnswer([rawNode({ commits: { nodes: "abc" } })]))[0].sha, "")
+  const mergedAt = new Date(NOW - HOUR).toISOString()
+  const [merged] = M.parseMerged(rawAnswer([], [rawNode({ id: "PR_1", mergedAt, title: odd, baseRefName: odd, url: odd })]), NOW)
+  assert.deepEqual([merged.title, merged.base, merged.url], ["", "", ""])
+  for (const bad of [{ mergedAt: odd }, { repository: { nameWithOwner: "<b>o</b> r" } }, { number: "7" }]) {
+    assert.deepEqual([...M.parseMerged(rawAnswer([], [rawNode({ id: "PR_1", mergedAt, ...bad })]), NOW)], [], JSON.stringify(bad))
+  }
+  assert.deepEqual({ ...M.parseViewer(JSON.stringify({ data: { viewer: { avatarUrl: odd } } })) }, { avatarUrl: "" })
+  assert.equal(M.isPullUrl(odd), false)
+})
+
+test("a CI result with no commit id is read as no CI, so a partial answer cannot ping it on every poll", () => {
+  const commits = (oid, state) => ({ commits: { nodes: [{ commit: { oid, statusCheckRollup: { state } } }] } })
+  const pulls = M.parsePulls(rawAnswer([rawNode(commits("", "FAILURE"))]))
+  assert.deepEqual([pulls[0].sha, pulls[0].ci], ["", "none"])
+  let previous = M.snapshot(M.parsePulls(rawAnswer([rawNode(commits("abc", "PENDING"))])), null, false)
+  for (let poll = 0; poll < 3; poll++) {
+    assert.deepEqual(kinds(M.changes(previous, pulls)), [])
+    previous = M.snapshot(pulls, previous, true)
+  }
+})
+
+test("an answer is read up to what was asked for: 100 open, 50 merged, one row per open pull request, short text", () => {
+  const many = Array.from({ length: 150 }, (_, i) => rawNode({ number: i + 1 }))
+  assert.equal(M.parsePulls(rawAnswer(many)).length, 100)
+  const manyMerged = many.map((node, i) => ({ ...node, id: "PR_" + i, mergedAt: new Date(NOW - HOUR).toISOString() }))
+  assert.equal(M.parseMerged(rawAnswer([], manyMerged), NOW).length, 50)
+  assert.ok(M.buildQuery("").includes("open:pullRequests(first:100,"))
+  assert.ok(M.buildQuery("").includes("merged:pullRequests(first:50,"))
+  assert.deepEqual([...M.parsePulls(rawAnswer([rawNode({ title: "first" }), rawNode({ title: "again" })]))].map((p) => p.title), ["first"])
+  const [long] = M.parsePulls(rawAnswer([rawNode({ title: "x".repeat(5000), baseRefName: "b".repeat(5000) })]))
+  assert.deepEqual([long.title.length, long.base.length], [256, 256])
+})
+
 test("only a plain GitHub PR address can reach xdg-open", () => {
   const bad = ["file:///etc/passwd", "--help", "javascript:alert(1)", "https://evil.example/o/r/pull/1",
     "https://github.com/o/r/pull/1 --x", "https://github.com/o/r/pull/1/../../x", ""]
@@ -222,8 +294,6 @@ test("pings off sends nothing; started pings can be turned off alone", () => {
   assert.equal(M.pingsToSend(events, true, true).length, 2)
 })
 
-const NOW = Date.parse("2026-10-07T20:00:00Z")
-const HOUR = 60 * 60 * 1000
 function mergedAnswer(rows) {
   return JSON.stringify({ data: { viewer: { open: { nodes: [] }, merged: { nodes: rows.map(([repo, number, hoursAgo, base]) => ({
     number, title: "Merged " + number, url: `https://github.com/${repo}/pull/${number}`,

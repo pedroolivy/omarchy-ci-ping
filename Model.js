@@ -4,15 +4,19 @@ var MIN_POLL_SECONDS = 30
 var MAX_POLL_SECONDS = 900
 var PULLS_URL = "https://github.com/pulls"
 var MAX_PINGS_PER_POLL = 3
+var MAX_OPEN = 100
+var MAX_MERGED = 50
+var MAX_TEXT = 256
 var AVATAR_URL = /^https:\/\/avatars\.githubusercontent\.com\/[A-Za-z0-9\/._~?=&%-]+$/
 var REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 var PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/
+var REPO_NAME = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 
 var VIEWER_FIELDS = "avatarUrl(size:64) "
-  + "open:pullRequests(first:100,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC})"
+  + "open:pullRequests(first:" + MAX_OPEN + ",states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC})"
   + "{nodes{number title url isDraft baseRefName repository{nameWithOwner isPrivate}"
   + " commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}}"
-  + " merged:pullRequests(first:50,states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC})"
+  + " merged:pullRequests(first:" + MAX_MERGED + ",states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC})"
   + "{nodes{number title url mergedAt baseRefName repository{nameWithOwner}}}"
 
 function repoParts(projectUrl) {
@@ -53,29 +57,45 @@ function ciState(rollup) {
   }
 }
 
+function shortText(value) {
+  return typeof value === "string" ? value.slice(0, MAX_TEXT) : ""
+}
+
+function pullIdentity(node) {
+  var repo = node && node.repository ? node.repository.nameWithOwner : null
+  if (typeof repo !== "string" || !REPO_NAME.test(repo)) return null
+  if (!Number.isSafeInteger(node.number) || node.number < 1) return null
+  return { repo: repo, number: node.number }
+}
+
 function parsePulls(text) {
   var data = JSON.parse(text)
   var nodes = data && data.data && data.data.viewer && data.data.viewer.open
     ? data.data.viewer.open.nodes : null
   if (!Array.isArray(nodes)) throw new Error("unexpected answer from GitHub")
   var pulls = []
-  for (var i = 0; i < nodes.length; i++) {
+  var seen = {}
+  for (var i = 0; i < Math.min(nodes.length, MAX_OPEN); i++) {
     var node = nodes[i]
-    if (!node || !node.repository) continue
-    var commitNodes = node.commits && node.commits.nodes ? node.commits.nodes : []
+    var identity = pullIdentity(node)
+    if (!identity) continue
+    var key = identity.repo + "#" + identity.number
+    if (seen[key]) continue
+    seen[key] = true
+    var commitNodes = node.commits && Array.isArray(node.commits.nodes) ? node.commits.nodes : []
     var commit = commitNodes.length > 0 && commitNodes[0] ? commitNodes[0].commit : null
-    var repo = String(node.repository.nameWithOwner)
+    var sha = commit ? shortText(commit.oid) : ""
     pulls.push({
-      key: repo + "#" + node.number,
-      repo: repo,
-      number: node.number,
-      title: String(node.title || ""),
-      url: PR_URL.test(String(node.url || "")) ? String(node.url) : "",
+      key: key,
+      repo: identity.repo,
+      number: identity.number,
+      title: shortText(node.title),
+      url: isPullUrl(node.url) ? node.url : "",
       draft: node.isDraft === true,
       private: node.repository.isPrivate !== false,
-      base: String(node.baseRefName || ""),
-      sha: commit ? String(commit.oid || "") : "",
-      ci: ciState(commit && commit.statusCheckRollup ? commit.statusCheckRollup.state : null)
+      base: shortText(node.baseRefName),
+      sha: sha,
+      ci: ciState(sha !== "" && commit.statusCheckRollup ? commit.statusCheckRollup.state : null)
     })
   }
   return pulls
@@ -215,19 +235,19 @@ function parseMerged(text, nowMs) {
     ? data.data.viewer.merged.nodes : null
   if (!Array.isArray(nodes)) return []
   var merged = []
-  for (var i = 0; i < nodes.length; i++) {
+  for (var i = 0; i < Math.min(nodes.length, MAX_MERGED); i++) {
     var node = nodes[i]
-    if (!node || !node.repository) continue
-    var mergedMs = Date.parse(String(node.mergedAt || ""))
+    var identity = pullIdentity(node)
+    if (!identity) continue
+    var mergedMs = Date.parse(shortText(node.mergedAt))
     if (!isFinite(mergedMs) || nowMs - mergedMs > MERGED_WINDOW_MS) continue
-    var repo = String(node.repository.nameWithOwner)
     merged.push({
-      key: repo + "#" + node.number,
-      repo: repo,
-      number: node.number,
-      title: String(node.title || ""),
-      url: PR_URL.test(String(node.url || "")) ? String(node.url) : "",
-      base: String(node.baseRefName || ""),
+      key: identity.repo + "#" + identity.number,
+      repo: identity.repo,
+      number: identity.number,
+      title: shortText(node.title),
+      url: isPullUrl(node.url) ? node.url : "",
+      base: shortText(node.baseRefName),
       mergedMs: mergedMs
     })
   }
@@ -309,7 +329,7 @@ function parseViewer(text) {
     return { avatarUrl: "" }
   }
   var viewer = data && data.data && data.data.viewer ? data.data.viewer : null
-  var avatarUrl = viewer ? String(viewer.avatarUrl || "") : ""
+  var avatarUrl = viewer ? shortText(viewer.avatarUrl) : ""
   return { avatarUrl: AVATAR_URL.test(avatarUrl) ? avatarUrl : "" }
 }
 
@@ -331,7 +351,7 @@ function parseStarred(text) {
 }
 
 function isPullUrl(url) {
-  return PR_URL.test(String(url || ""))
+  return typeof url === "string" && PR_URL.test(url)
 }
 
 function redirectPage(url) {
