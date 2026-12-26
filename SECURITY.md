@@ -15,10 +15,13 @@ git -C ~/.config/omarchy/plugins/io.github.pedroolivy.ci-ping rev-parse --short 
 
 ## Supported versions
 
-The latest commit on `main` is the only supported version. To get it, run:
+The latest commit on `main` is the only supported version. To get it, update
+the plugin and restart the shell. Until the restart, the shell can keep running
+the old code.
 
 ```bash
 omarchy plugin update io.github.pedroolivy.ci-ping
+omarchy restart shell
 ```
 
 ## What the plugin can do
