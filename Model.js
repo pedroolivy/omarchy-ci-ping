@@ -4,16 +4,24 @@ var MIN_POLL_SECONDS = 30
 var MAX_POLL_SECONDS = 900
 var PULLS_URL = "https://github.com/pulls"
 var MAX_PINGS_PER_POLL = 3
+var MAX_OPEN = 100
+var MAX_MERGED = 50
+var MAX_TEXT = 256
+var MAX_ANSWER_BYTES = 1024 * 1024
+var MAX_ERROR_BYTES = 4096
 var AVATAR_URL = /^https:\/\/avatars\.githubusercontent\.com\/[A-Za-z0-9\/._~?=&%-]+$/
 var REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 var PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/
+var REPO_NAME = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
+var NODE_ID = /^[A-Za-z0-9_+\/=-]{1,128}$/
+var REINTERPRETED = /[\\<&\x00-\x1f]|:\/\//
 
 var VIEWER_FIELDS = "avatarUrl(size:64) "
-  + "open:pullRequests(first:100,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC})"
+  + "open:pullRequests(first:" + MAX_OPEN + ",states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC})"
   + "{nodes{number title url isDraft baseRefName repository{nameWithOwner isPrivate}"
   + " commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}}"
-  + " merged:pullRequests(first:50,states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC})"
-  + "{nodes{number title url mergedAt baseRefName repository{nameWithOwner}}}"
+  + " merged:pullRequests(first:" + MAX_MERGED + ",states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC})"
+  + "{nodes{id number title url mergedAt baseRefName repository{nameWithOwner}}}"
 
 function repoParts(projectUrl) {
   var match = String(projectUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/)
@@ -26,6 +34,12 @@ function buildQuery(projectUrl) {
   return "query{viewer{" + VIEWER_FIELDS + "}" + project + "}"
 }
 
+function pollCommand(projectUrl, timeoutSeconds, missingExitCode) {
+  var script = "command -v gh >/dev/null 2>&1 || exit " + missingExitCode + "; "
+    + "{ timeout " + timeoutSeconds + ' gh "$@" 2>&1 >&3 3>&- | head -c ' + MAX_ERROR_BYTES + " >&2; } 3>&1"
+    + " | head -c " + MAX_ANSWER_BYTES
+  return ["bash", "-o", "pipefail", "-c", script, "bash", "api", "graphql", "-f", "query=" + buildQuery(projectUrl)]
+}
 
 function nextPollSeconds(pollSeconds, failedPolls) {
   var failures = Math.max(0, Math.min(10, Math.floor(Number(failedPolls) || 0)))
@@ -53,29 +67,45 @@ function ciState(rollup) {
   }
 }
 
+function shortText(value) {
+  return typeof value === "string" ? value.slice(0, MAX_TEXT) : ""
+}
+
+function pullIdentity(node) {
+  var repo = node && node.repository ? node.repository.nameWithOwner : null
+  if (typeof repo !== "string" || !REPO_NAME.test(repo)) return null
+  if (!Number.isSafeInteger(node.number) || node.number < 1) return null
+  return { repo: repo, number: node.number }
+}
+
 function parsePulls(text) {
   var data = JSON.parse(text)
   var nodes = data && data.data && data.data.viewer && data.data.viewer.open
     ? data.data.viewer.open.nodes : null
   if (!Array.isArray(nodes)) throw new Error("unexpected answer from GitHub")
   var pulls = []
-  for (var i = 0; i < nodes.length; i++) {
+  var seen = {}
+  for (var i = 0; i < Math.min(nodes.length, MAX_OPEN); i++) {
     var node = nodes[i]
-    if (!node || !node.repository) continue
-    var commitNodes = node.commits && node.commits.nodes ? node.commits.nodes : []
+    var identity = pullIdentity(node)
+    if (!identity) continue
+    var key = identity.repo + "#" + identity.number
+    if (seen[key]) continue
+    seen[key] = true
+    var commitNodes = node.commits && Array.isArray(node.commits.nodes) ? node.commits.nodes : []
     var commit = commitNodes.length > 0 && commitNodes[0] ? commitNodes[0].commit : null
-    var repo = String(node.repository.nameWithOwner)
+    var sha = commit ? shortText(commit.oid) : ""
     pulls.push({
-      key: repo + "#" + node.number,
-      repo: repo,
-      number: node.number,
-      title: String(node.title || ""),
-      url: PR_URL.test(String(node.url || "")) ? String(node.url) : "",
+      key: key,
+      repo: identity.repo,
+      number: identity.number,
+      title: shortText(node.title),
+      url: isPullUrl(node.url) ? node.url : "",
       draft: node.isDraft === true,
       private: node.repository.isPrivate !== false,
-      base: String(node.baseRefName || ""),
-      sha: commit ? String(commit.oid || "") : "",
-      ci: ciState(commit && commit.statusCheckRollup ? commit.statusCheckRollup.state : null)
+      base: shortText(node.baseRefName),
+      sha: sha,
+      ci: ciState(sha !== "" && commit.statusCheckRollup ? commit.statusCheckRollup.state : null)
     })
   }
   return pulls
@@ -115,15 +145,16 @@ function countByState(pulls) {
   return counts
 }
 
-function escapeMarkup(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-}
-
 var PRIVATE_PING_BODY = "A pull request in a private repository\nOpen CI Ping to see which one"
+
+function showsAsWritten(text) {
+  return !REINTERPRETED.test(text)
+}
 
 function notification(event) {
   var pull = event.pull
-  var body = pull.private ? PRIVATE_PING_BODY : escapeMarkup(pull.repo) + " #" + pull.number + "\n" + escapeMarkup(pull.title)
+  var titleLine = pull.title !== "" && showsAsWritten(pull.title) ? "\n" + pull.title : ""
+  var body = pull.private ? PRIVATE_PING_BODY : pull.repo + " #" + pull.number + titleLine
   if (event.kind === "started") return { urgency: "low", timeoutMs: 6000, title: "⏳ CI running", body: body }
   if (event.kind === "passed") return { urgency: "normal", timeoutMs: 8000, title: "✅ CI passed", body: body }
   return { urgency: "critical", timeoutMs: 0, title: "❌ CI failed", body: body }
@@ -147,11 +178,23 @@ function notifications(events) {
   }]
 }
 
+function pingCommand(ping) {
+  return ["notify-send", "-a", "CI Ping", "-u", ping.urgency, "-t", String(ping.timeoutMs), "--", ping.title, ping.body]
+}
+
 function pingsToSend(events, notifyEnabled, notifyStarted) {
   if (!notifyEnabled) return []
   return notifications(events.filter(function(event) {
     return event.kind !== "started" || notifyStarted
   }))
+}
+
+function barLabel(openCount, counts, vertical) {
+  var parts = ["\uf407"]
+  if (openCount > 0) parts.push(String(openCount))
+  if (counts.failed > 0) parts.push("\uf057")
+  else if (counts.running > 0) parts.push("\udb81\udd1f")
+  return parts.join(vertical ? "\n" : " ")
 }
 
 var PANEL_ORDER = { failed: 0, running: 1, passed: 2, none: 3 }
@@ -215,19 +258,19 @@ function parseMerged(text, nowMs) {
     ? data.data.viewer.merged.nodes : null
   if (!Array.isArray(nodes)) return []
   var merged = []
-  for (var i = 0; i < nodes.length; i++) {
+  for (var i = 0; i < Math.min(nodes.length, MAX_MERGED); i++) {
     var node = nodes[i]
-    if (!node || !node.repository) continue
-    var mergedMs = Date.parse(String(node.mergedAt || ""))
+    var identity = pullIdentity(node)
+    if (!identity || typeof node.id !== "string" || !NODE_ID.test(node.id)) continue
+    var mergedMs = Date.parse(shortText(node.mergedAt))
     if (!isFinite(mergedMs) || nowMs - mergedMs > MERGED_WINDOW_MS) continue
-    var repo = String(node.repository.nameWithOwner)
     merged.push({
-      key: repo + "#" + node.number,
-      repo: repo,
-      number: node.number,
-      title: String(node.title || ""),
-      url: PR_URL.test(String(node.url || "")) ? String(node.url) : "",
-      base: String(node.baseRefName || ""),
+      id: node.id,
+      repo: identity.repo,
+      number: identity.number,
+      title: shortText(node.title),
+      url: isPullUrl(node.url) ? node.url : "",
+      base: shortText(node.baseRefName),
       mergedMs: mergedMs
     })
   }
@@ -249,14 +292,14 @@ function dismissedList(value) {
   var entries = []
   for (var i = 0; i < items.length; i++) {
     var item = items[i]
-    if (typeof item === "string" && item !== "") entries.push({ key: item, mergedMs: null })
-    else if (item && typeof item.key === "string" && item.key !== "" && isFinite(item.mergedMs)) entries.push({ key: item.key, mergedMs: Number(item.mergedMs) })
+    var saved = item && typeof item.id === "string" && NODE_ID.test(item.id) && typeof item.mergedMs === "number" && isFinite(item.mergedMs)
+    if (saved) entries.push({ id: item.id, mergedMs: item.mergedMs })
   }
   return entries
 }
 
-function isDismissed(dismissed, key) {
-  for (var i = 0; i < dismissed.length; i++) if (dismissed[i].key === key) return true
+function isDismissed(dismissed, id) {
+  for (var i = 0; i < dismissed.length; i++) if (dismissed[i].id === id) return true
   return false
 }
 
@@ -266,20 +309,20 @@ function withinWindow(merged, nowMs) {
 
 function visibleMerged(merged, dismissedValue, nowMs) {
   var dismissed = dismissedList(dismissedValue)
-  return withinWindow(merged, nowMs).filter(function(pull) { return !isDismissed(dismissed, pull.key) })
+  return withinWindow(merged, nowMs).filter(function(pull) { return !isDismissed(dismissed, pull.id) })
 }
 
-function keepDismissed(dismissedValue, merged, pullsToDismiss, nowMs) {
-  var mergedKeys = merged.map(function(pull) { return pull.key })
-  var kept = dismissedList(dismissedValue).filter(function(entry) {
-    if (entry.mergedMs === null) return mergedKeys.indexOf(entry.key) !== -1
-    return nowMs - entry.mergedMs <= MERGED_WINDOW_MS
-  })
+function keepDismissed(dismissedValue, pullsToDismiss, nowMs) {
+  var kept = withinWindow(dismissedList(dismissedValue), nowMs)
   for (var i = 0; i < pullsToDismiss.length; i++) {
     var pull = pullsToDismiss[i]
-    if (!isDismissed(kept, pull.key)) kept.push({ key: pull.key, mergedMs: pull.mergedMs })
+    if (!isDismissed(kept, pull.id)) kept.push({ id: pull.id, mergedMs: pull.mergedMs })
   }
   return kept
+}
+
+function hasStaleDismissed(dismissedValue, nowMs) {
+  return listOf(dismissedValue).length !== keepDismissed(dismissedValue, [], nowMs).length
 }
 
 function timeAgo(thenMs, nowMs) {
@@ -309,7 +352,7 @@ function parseViewer(text) {
     return { avatarUrl: "" }
   }
   var viewer = data && data.data && data.data.viewer ? data.data.viewer : null
-  var avatarUrl = viewer ? String(viewer.avatarUrl || "") : ""
+  var avatarUrl = viewer ? shortText(viewer.avatarUrl) : ""
   return { avatarUrl: AVATAR_URL.test(avatarUrl) ? avatarUrl : "" }
 }
 
@@ -331,11 +374,15 @@ function parseStarred(text) {
 }
 
 function isPullUrl(url) {
-  return PR_URL.test(String(url || ""))
+  return typeof url === "string" && PR_URL.test(url)
+}
+
+function argumentUrl(url, projectUrl) {
+  return url !== "" && url === projectUrl ? url : PULLS_URL
 }
 
 function redirectPage(url) {
   var target = isPullUrl(url) ? url : PULLS_URL
   return "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">"
-    + "<meta http-equiv=\"refresh\" content=\"0;url=" + escapeMarkup(target) + "\"><title>CI Ping</title>\n"
+    + "<meta http-equiv=\"refresh\" content=\"0;url=" + target + "\"><title>CI Ping</title>\n"
 }

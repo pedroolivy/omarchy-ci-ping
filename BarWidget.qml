@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -25,7 +26,10 @@ Panel {
   }
   onBarChanged: lookupService()
   onServiceChanged: pushSettings()
-  onSettingsChanged: pushSettings()
+  onSettingsChanged: {
+    pushSettings()
+    Qt.callLater(dropStaleDismissed)
+  }
 
   function pushSettings() {
     if (service) service.settings = root.settings || ({})
@@ -33,20 +37,25 @@ Panel {
 
   function openLink(url) {
     if (root.service) root.service.openLink(url)
-    else Util.execArgv(["xdg-open", Model.isPullUrl(url) ? Model.PULLS_URL : url])
+    else Util.execArgv(["xdg-open", Model.PULLS_URL])
     root.close()
   }
 
   readonly property var pulls: service ? service.pulls : []
   readonly property var merged: service ? service.merged : []
   readonly property var dismissedMerged: root.setting("dismissedMerged", [])
-  readonly property double nowMs: service ? service.nowMs : 0
+  readonly property double nowMs: service ? service.nowMs : Date.now()
   readonly property var rows: Model.panelRows(pulls, merged, dismissedMerged, nowMs)
 
   function saveDismissed(pullsToDismiss) {
-    var kept = Model.keepDismissed(root.dismissedMerged, root.merged, pullsToDismiss, root.nowMs)
+    var kept = Model.keepDismissed(root.setting("dismissedMerged", []), pullsToDismiss, root.nowMs)
     root.settings = Object.assign({}, root.settings, { dismissedMerged: kept })
     if (root.bar && root.bar.shell) root.bar.shell.updateEntryInline(root.moduleName, root.settings)
+  }
+
+  function dropStaleDismissed() {
+    if (!root.bar || !root.bar.shell) return
+    if (Model.hasStaleDismissed(root.setting("dismissedMerged", []), root.nowMs)) root.saveDismissed([])
   }
 
   function dismissMerged(pull) {
@@ -62,13 +71,8 @@ Panel {
   readonly property bool working: !!service && (service.status === "ok" || pulls.length > 0)
   readonly property string problem: service && service.status !== "ok" && service.status !== "loading" ? service.errorText : ""
 
-  readonly property string label: {
-    var text = ""
-    if (pulls.length > 0) text += " " + pulls.length
-    if (failing) text += " "
-    else if (counts.running > 0) text += " 󰔟"
-    return text
-  }
+  readonly property bool vertical: root.bar ? root.bar.vertical === true : false
+  readonly property string label: Model.barLabel(pulls.length, counts, vertical)
 
   readonly property string projectUrl: service ? service.projectUrl : ""
   property string starPhase: "idle"
@@ -85,7 +89,6 @@ Panel {
 
   function openProjectPage() {
     if (root.service) root.service.openLink(root.projectUrl)
-    else Util.execArgv(["xdg-open", root.projectUrl])
   }
 
   readonly property string avatarUrl: service && service.viewer ? service.viewer.avatarUrl : ""
@@ -108,14 +111,14 @@ Panel {
   }
 
   property var palette: Model.themePalette("")
-  readonly property color green: palette.green || Color.popups.text
-  readonly property color red: palette.red || Color.urgent
-  readonly property color yellow: palette.yellow || Color.accent
-  readonly property color purple: palette.purple || Color.accent
+  readonly property color green: palette.green || Commons.Color.popups.text
+  readonly property color red: palette.red || Commons.Color.urgent
+  readonly property color yellow: palette.yellow || Commons.Color.accent
+  readonly property color purple: palette.purple || Commons.Color.accent
 
   FileView {
     id: themeColors
-    path: Color.currentThemePath + "/colors.toml"
+    path: Commons.Color.currentThemePath + "/colors.toml"
     watchChanges: true
     printErrors: false
     onLoaded: root.palette = Model.themePalette(text())
@@ -123,7 +126,7 @@ Panel {
   }
 
   Connections {
-    target: Color
+    target: Commons.Color
     function onForegroundChanged() { themeColors.reload() }
     function onAccentChanged() { themeColors.reload() }
     function onUrgentChanged() { themeColors.reload() }
@@ -133,7 +136,7 @@ Panel {
     if (ci === "failed") return root.red
     if (ci === "running") return root.yellow
     if (ci === "passed") return root.green
-    return Color.muted
+    return Commons.Color.muted
   }
 
   property bool pinned: false
@@ -209,7 +212,7 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: "Pull requests"
-          color: Color.popups.text
+          color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.heading
           font.bold: true
@@ -225,7 +228,7 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: root.pulls.length > 0 ? root.pulls.length + " open" : ""
-            color: Color.muted
+            color: Commons.Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.body
           }
@@ -236,9 +239,9 @@ Panel {
             implicitWidth: pinToggleRow.implicitWidth + Style.space(14)
             implicitHeight: pinToggleRow.implicitHeight + Style.space(6)
             radius: height / 2
-            color: pinToggleArea.containsMouse ? Util.alpha(Color.popups.text, 0.12) : Util.alpha(Color.popups.text, 0.05)
+            color: pinToggleArea.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.12) : Util.alpha(Commons.Color.popups.text, 0.05)
             border.width: 1
-            border.color: root.pinned ? Util.alpha(Color.accent, 0.8) : Util.alpha(Color.muted, 0.6)
+            border.color: root.pinned ? Util.alpha(Commons.Color.accent, 0.8) : Util.alpha(Commons.Color.muted, 0.6)
 
             Row {
               id: pinToggleRow
@@ -249,7 +252,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: root.pinned ? "\udb81\udc03" : "\udb81\udc04"
-                color: root.pinned ? Color.accent : Color.muted
+                color: root.pinned ? Commons.Color.accent : Commons.Color.muted
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
               }
@@ -258,7 +261,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: root.pinned ? "Pinned" : "Pin"
-                color: root.pinned ? Color.popups.text : Color.muted
+                color: root.pinned ? Commons.Color.popups.text : Commons.Color.muted
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -279,9 +282,9 @@ Panel {
             implicitWidth: pingsToggleRow.implicitWidth + Style.space(14)
             implicitHeight: pingsToggleRow.implicitHeight + Style.space(6)
             radius: height / 2
-            color: pingsToggleArea.containsMouse ? Util.alpha(Color.popups.text, 0.12) : Util.alpha(Color.popups.text, 0.05)
+            color: pingsToggleArea.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.12) : Util.alpha(Commons.Color.popups.text, 0.05)
             border.width: 1
-            border.color: root.pingsOn ? Util.alpha(root.green, 0.6) : Util.alpha(Color.muted, 0.6)
+            border.color: root.pingsOn ? Util.alpha(root.green, 0.6) : Util.alpha(Commons.Color.muted, 0.6)
 
             Row {
               id: pingsToggleRow
@@ -292,7 +295,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: root.pingsOn ? "\uf0f3" : "\uf1f6"
-                color: root.pingsOn ? root.green : Color.muted
+                color: root.pingsOn ? root.green : Commons.Color.muted
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
               }
@@ -301,7 +304,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: root.pingsOn ? "Pings on" : "Pings off"
-                color: root.pingsOn ? Color.popups.text : Color.muted
+                color: root.pingsOn ? Commons.Color.popups.text : Commons.Color.muted
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -356,7 +359,7 @@ Panel {
               radius: width / 2
               color: "transparent"
               border.width: 1
-              border.color: Util.alpha(Color.popups.text, 0.25)
+              border.color: Util.alpha(Commons.Color.popups.text, 0.25)
             }
           }
         }
@@ -368,7 +371,7 @@ Panel {
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         text: root.problem
-        color: Color.urgent
+        color: Commons.Color.urgent
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
       }
@@ -378,7 +381,7 @@ Panel {
         width: parent.width
         textFormat: Text.PlainText
         text: root.loading ? "Asking GitHub…" : "No open pull requests"
-        color: Color.muted
+        color: Commons.Color.muted
         font.family: Style.font.family
         font.pixelSize: Style.font.body
       }
@@ -419,7 +422,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: "Merged in the last 24 hours"
-              color: Color.muted
+              color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -429,7 +432,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: "Clear"
-              color: clearArea.containsMouse ? Color.popups.text : Color.muted
+              color: clearArea.containsMouse ? Commons.Color.popups.text : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
 
@@ -449,7 +452,7 @@ Panel {
             visible: !entry.isHeader
             anchors.fill: parent
             radius: Style.space(6)
-            color: rowHover.hovered ? Util.alpha(Color.popups.text, 0.1) : "transparent"
+            color: rowHover.hovered ? Util.alpha(Commons.Color.popups.text, 0.1) : "transparent"
 
             Behavior on color { ColorAnimation { duration: 90 } }
           }
@@ -464,7 +467,7 @@ Panel {
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
             text: entry.isHeader ? "" : (entry.isMerged ? Model.PULL_ICON_MERGED : Model.pullIcon(entry.pull))
-            color: entry.isMerged ? root.purple : (entry.pull && entry.pull.draft ? Color.muted : root.green)
+            color: entry.isMerged ? root.purple : (entry.pull && entry.pull.draft ? Commons.Color.muted : root.green)
             font.family: Style.font.family
             font.pixelSize: Style.font.iconLarge
           }
@@ -482,9 +485,10 @@ Panel {
             Text {
               width: parent.width
               elide: Text.ElideRight
+              maximumLineCount: 1
               textFormat: Text.PlainText
               text: entry.pull ? entry.pull.title : ""
-              color: entry.isMerged ? Util.alpha(Color.popups.text, 0.75) : Color.popups.text
+              color: entry.isMerged ? Util.alpha(Commons.Color.popups.text, 0.75) : Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
             }
@@ -492,9 +496,10 @@ Panel {
             Text {
               width: parent.width
               elide: Text.ElideRight
+              maximumLineCount: 1
               textFormat: Text.PlainText
               text: !entry.pull ? "" : (entry.isMerged ? Model.mergedSubtitle(entry.pull, root.nowMs) : Model.pullSubtitle(entry.pull))
-              color: Color.muted
+              color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -525,7 +530,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: entry.pull && !entry.isMerged ? Model.CI_MARK[entry.pull.ci] : ""
-              color: entry.pull ? root.ciColor(entry.pull.ci) : Color.muted
+              color: entry.pull ? root.ciColor(entry.pull.ci) : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.body
             }
@@ -534,7 +539,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: entry.pull && !entry.isMerged ? Model.CI_LABEL[entry.pull.ci] : ""
-              color: entry.pull ? root.ciColor(entry.pull.ci) : Color.muted
+              color: entry.pull ? root.ciColor(entry.pull.ci) : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -549,13 +554,13 @@ Panel {
             width: Style.space(24)
             height: Style.space(24)
             radius: width / 2
-            color: dismissArea.containsMouse ? Util.alpha(Color.popups.text, 0.15) : "transparent"
+            color: dismissArea.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.15) : "transparent"
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: ""
-              color: dismissArea.containsMouse ? Color.popups.text : Color.muted
+              color: dismissArea.containsMouse ? Commons.Color.popups.text : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.body
             }
@@ -583,7 +588,7 @@ Panel {
           textFormat: Text.PlainText
           text: root.service && root.service.lastUpdateMs > 0
             ? "Checked at " + Qt.formatTime(new Date(root.service.lastUpdateMs), "hh:mm") : ""
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
         }
@@ -604,7 +609,7 @@ Panel {
             anchors.centerIn: parent
             textFormat: Text.PlainText
             text: " Star on GitHub"
-            color: starHover.hovered && root.starPhase === "idle" ? root.yellow : Color.muted
+            color: starHover.hovered && root.starPhase === "idle" ? root.yellow : Commons.Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
 
@@ -643,7 +648,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: "Thanks for checking it out!"
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               opacity: 0
@@ -676,7 +681,7 @@ Panel {
               opacity: 1 - starArea.sparkProgress
               textFormat: Text.PlainText
               text: ""
-              color: index % 2 === 0 ? root.yellow : Color.popups.text
+              color: index % 2 === 0 ? root.yellow : Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Math.max(6, Style.font.caption - 3)
             }
@@ -724,7 +729,7 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: "All on GitHub "
-          color: openAllHover.hovered ? Color.popups.text : Color.muted
+          color: openAllHover.hovered ? Commons.Color.popups.text : Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
 

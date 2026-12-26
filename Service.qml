@@ -54,18 +54,16 @@ Item {
   }
 
   function openLink(url) {
-    if (!Model.isPullUrl(url)) {
-      Util.execArgv(["xdg-open", url])
-    } else if (root.linkFilePath === "") {
-      Util.execArgv(["xdg-open", Model.PULLS_URL])
-    } else {
+    if (Model.isPullUrl(url) && root.linkFilePath !== "") {
       linkFile.setText(Model.redirectPage(url))
       Util.execArgv(["xdg-open", root.linkFilePath])
+    } else {
+      Util.execArgv(["xdg-open", Model.argumentUrl(url, root.projectUrl)])
     }
   }
 
   function sendPing(ping) {
-    Util.execArgv(["notify-send", "-a", "CI Ping", "-u", ping.urgency, "-t", String(ping.timeoutMs), ping.title, ping.body])
+    Util.execArgv(Model.pingCommand(ping))
   }
 
   function acceptAnswer(answerText, partialErrorText) {
@@ -105,9 +103,7 @@ Item {
 
   Process {
     id: poll
-    command: ["sh", "-c",
-              'command -v gh >/dev/null 2>&1 || exit ' + root.ghMissingExitCode + '; exec timeout ' + root.ghTimeoutSeconds + ' gh "$@"',
-              "sh", "api", "graphql", "-f", "query=" + Model.buildQuery(root.projectUrl)]
+    command: Model.pollCommand(root.projectUrl, root.ghTimeoutSeconds, root.ghMissingExitCode)
     stdout: StdioCollector { id: pollOut; waitForEnd: true }
     stderr: StdioCollector { id: pollErr; waitForEnd: true }
     onExited: function(exitCode) {
